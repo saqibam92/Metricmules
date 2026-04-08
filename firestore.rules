@@ -1,0 +1,81 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // Collection: users
+    // Fields: uid, email, role, createdAt
+    //
+    // Collection: posts
+    // Fields: title, slug, content, category, type, affiliateLink, imageUrl, status, authorId, createdAt, updatedAt
+    //
+    // Collection: prompts
+    // Fields: title, description, promptText, category, tags, imageUrl, authorId, createdAt
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         request.auth.token.email == "saqibam0@gmail.com");
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+             data.uid is string &&
+             data.email is string &&
+             data.role in ['admin', 'user'];
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll(['title', 'slug', 'content', 'type', 'status']) &&
+             data.title is string && data.title.size() < 200 &&
+             data.slug is string && data.slug.size() < 200 &&
+             data.content is string && data.content.size() < 50000 &&
+             data.type in ['blog', 'review'] &&
+             data.status in ['published', 'draft'];
+    }
+
+    function isValidPrompt(data) {
+      return data.keys().hasAll(['title', 'promptText', 'category']) &&
+             data.title is string && data.title.size() < 200 &&
+             data.promptText is string && data.promptText.size() < 10000 &&
+             data.category is string;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      allow create: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == 'user';
+      allow update: if isAdmin() && isValidUser(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /posts/{postId} {
+      allow read: if resource.data.status == 'published' || isAdmin();
+      allow create: if isAdmin() && isValidPost(request.resource.data);
+      allow update: if isAdmin() && isValidPost(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /prompts/{promptId} {
+      allow read: if true; // Prompts are public
+      allow create: if isAdmin() && isValidPrompt(request.resource.data);
+      allow update: if isAdmin() && isValidPrompt(request.resource.data);
+      allow delete: if isAdmin();
+    }
+  }
+}
